@@ -1,0 +1,18 @@
+# Python virtual environment
+.venv/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Private monitoring data
+data/availability.real.csv
+
+# Generated visualizations and reports
+reports/
+example.svg
+
+# Version only the bundled example dataset
+!data/
+data/*
+!data/availability.sample.csv

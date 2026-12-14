@@ -4,6 +4,11 @@ A personal music streaming server built using an old Samsung Galaxy A12, running
 
 The server streams a local music library to another Android phone over the home network or remotely through Tailscale. It uses an existing microSD music collection without reorganizing or copying the files.
 
+The project also implements automated startup, periodic health monitoring,
+controlled automatic recovery, persistent availability measurements and a
+Python-based statistical analysis application with terminal reports, JSON
+export and graphical visualizations.
+
 ## Project overview
 
 The goal of this project is to repurpose an old Android phone into a low-power personal music server.
@@ -23,6 +28,11 @@ The goal of this project is to repurpose an old Android phone into a low-power p
 | Remote access | Tailscale |
 | Client application | Subtracks (Android) |
 | Server port | 4533 |
+| Monitoring scheduler | Android JobScheduler via Termux:API |
+| Statistical analysis | Python 3.14 (tested) |
+| Data visualization | Matplotlib |
+| Analysis workstation | Fedora Linux |
+| Automated testing | Python unittest |
 
 ## Architecture
 
@@ -262,11 +272,12 @@ The monitoring script is located at:
 It checks:
 
 - Whether the microSD music directory is accessible.
-- Whether the Navidrome process is running.
-- Whether the Navidrome HTTP endpoint responds successfully.
+- Whether Navidrome's process is running.
+- Whether the local Navidrome HTTP endpoint responds successfully.
 - Available storage in the relevant locations.
+- Whether automatic recovery is required.
 
-It records normal status and warnings in:
+It records normal status, warnings and recovery events in:
 
 ```text
 ~/monitor.log
@@ -279,9 +290,56 @@ Storage warnings are configured at:
 | Warning | 90% used |
 | Critical | 95% used |
 
-The monitor does not automatically restart Navidrome or send remote notifications.
+Concurrent monitoring executions are prevented using `flock`.
+
+### Automatic recovery
+
+The monitoring system supports controlled automatic recovery when
+Navidrome becomes unavailable.
+
+The recovery mechanism includes:
+
+- Repeated HTTP probes to confirm a failure.
+- Validation of the recorded PRoot launcher and Navidrome process.
+- Protection against duplicate server instances.
+- A shared lifecycle lock to prevent overlapping startup and shutdown
+  operations.
+- A one-hour cooldown between automatic recovery attempts.
+- A persistent maintenance flag that disables automatic recovery.
+- Verification that the HTTP endpoint becomes reachable following
+  recovery.
+
+Recovery is deliberately conservative. The monitor does not forcibly
+terminate unidentified processes or repeatedly restart an unresponsive
+server without safeguards.
+
+Automatic recovery has been manually verified by terminating Navidrome
+and allowing the scheduled monitoring job to restore service.
+
+### Availability measurements
+
+In addition to human-readable logs, the monitoring script records
+structured measurements in:
+
+```text
+~/.local/state/availability.csv
+```
+
+Each measurement contains timestamps, maintenance state, HTTP probe
+results and the outcome of an automatic recovery request, if applicable.
+
+These measurements provide the input for the Python statistics
+application described below.
 
 ### JobScheduler configuration
+
+```
+termux-job-scheduler \
+  --script "$HOME/bin/monitor-music-server.sh" \
+  --job-id 4533 \
+  --period-ms 900000 \
+  --persisted true
+```
 
 The monitoring job uses Job ID `4533`, a requested period of `900000` milliseconds (15 minutes), and persisted scheduling.
 
@@ -290,6 +348,128 @@ The Android JobScheduler may defer execution due to Doze mode, battery condition
 The job was registered without an explicit network constraint. Its default network setting is `any`.
 
 The battery-not-low constraint is enabled by default when it is not explicitly disabled.
+
+## Reliability analysis and visualization
+
+The repository includes a Python application for analyzing historical
+monitoring measurements.
+
+See the [Music Server Statistics documentation](tools/music-server-stats/README.md)
+for installation instructions, command-line usage, statistical methodology
+and testing.
+
+### Monitoring and analysis architecture
+
+```mermaid
+flowchart TD
+    A["Navidrome HTTP endpoint"] --> B["Periodic monitoring"]
+    B --> C["Automatic recovery"]
+    C --> A
+    B --> D["CSV measurements"]
+    D --> E["Python statistical engine"]
+    E --> F["Terminal and JSON reports"]
+    E --> G["Matplotlib visualizations"]
+```
+
+### Capabilities
+
+- HTTP health statistics.
+- Automatic recovery statistics.
+- Monitoring gap detection.
+- Estimated availability and estimation coverage.
+- Daily reliability analysis.
+- Date-filtered reports.
+- JSON serialization.
+- SVG and PNG visualization export.
+
+### Exporting monitoring data
+
+The live availability CSV is stored in Termux's private application
+storage.
+
+On the Android server, export a consistent snapshot while holding the
+monitoring lock:
+
+```bash
+flock -w 20 "$HOME/.local/state/music-server-monitor.lock" \
+    cp "$HOME/.local/state/availability.csv" \
+       "$HOME/storage/downloads/music-server-availability.csv"
+```
+
+Termux must have storage access configured.
+
+From the repository root on the analysis workstation, with the Android
+phone connected through ADB:
+
+```bash
+adb pull /sdcard/Download/music-server-availability.csv \
+    tools/music-server-stats/data/availability.real.csv
+```
+
+Real monitoring data is kept outside version control.
+
+### Running the application
+
+```bash
+cd tools/music-server-stats
+python3 stats.py data/availability.real.csv
+```
+
+For graphical reports, install the optional visualization dependencies:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-viz.txt
+```
+
+Generate the visualizations:
+
+```bash
+python visualize.py data/availability.real.csv
+```
+
+The application produces four charts:
+
+| Chart | Description |
+|---|---|
+| Availability timeline | Estimated server state throughout the observed period |
+| Time distribution | Healthy, unhealthy, maintenance and unknown time |
+| Monitoring intervals | Actual execution intervals between monitoring checks |
+| Daily availability | Daily estimated availability and estimation coverage |
+
+### Testing
+
+The statistical engine and visualization application are covered by
+110 automated unit and integration tests.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The statistical engine requires no third-party dependencies.
+Visualization tests are skipped when Matplotlib is not installed.
+
+### Continuous integration
+
+GitHub Actions is configured to run the Python test suite on pushes
+and pull requests.
+
+The workflow verifies the standard-library statistical application
+before installing Matplotlib and executing the complete test suite
+in a clean Ubuntu environment using Python 3.14.
+
+### Measurement limitations
+
+Availability is estimated from periodic HTTP observations rather than
+continuous service measurements.
+
+Intervals with insufficient or conflicting evidence are classified
+conservatively as unknown.
+
+The application measures local Navidrome HTTP availability.
+It does not independently verify remote connectivity through Tailscale
+or successful music playback.
 
 ## Logging and log rotation
 
@@ -325,7 +505,7 @@ Configured behavior:
 
 The configuration has been installed and dry-run validated. Actual threshold-triggered archive creation should be tested separately before considering log rotation fully verified.
 
-## Stopping the server
+## Stopping and resuming the server
 
 A separate stop script is located at:
 
@@ -333,7 +513,22 @@ A separate stop script is located at:
 ~/bin/stop-music-server.sh
 ```
 
-It is used to stop the Navidrome process without manually searching for and terminating it.
+Stop the server:
+
+```bash
+~/bin/stop-music-server.sh
+```
+
+Stopping the server intentionally enables persistent maintenance mode.
+While maintenance mode is active, automatic recovery is disabled.
+
+Resume normal operation and start the server:
+
+```bash
+~/.termux/boot/start-music-server.sh --resume
+```
+
+Startup and shutdown operations are protected by a shared lifecycle lock.
 
 ## Security considerations
 
@@ -391,20 +586,25 @@ Check the job registration and Termux:API installation.
 - Android may restrict background execution.
 - Performance and reliability depend on the phone's hardware and network connection.
 - The microSD card must remain accessible.
-- The monitoring system does not currently restart the server automatically.
+- Automatic recovery depends on Android allowing the monitoring job
+  to execute.
+- Local HTTP health checks cannot detect every network or playback
+  failure.
+- Periodic monitoring cannot guarantee detection of short interruptions
+  between observations.
 - No remote alerting system is configured.
 - HTTPS is not independently configured on Navidrome.
 
 ## Possible future improvements
 
-- Configure HTTPS using Tailscale Serve.
-- Add remote monitoring notifications.
+- Configure independent HTTPS access.
+- Add external monitoring and remote notifications.
 - Monitor CPU, memory, and device temperature.
 - Measure streaming performance and network latency.
-- Add controlled recovery if Navidrome unexpectedly stops.
 - Test log rotation under controlled conditions.
-- Add screenshots and sanitized configuration examples.
-- Publish selected scripts in the repository.
+- Publish sanitized startup, monitoring and shutdown scripts.
+- Add example graphical reports to the documentation.
+- Investigate automated transfer of monitoring measurements.
 
 ## Learning outcomes
 
@@ -419,6 +619,16 @@ This project provides practical experience with:
 - Shell scripting and system monitoring.
 - Log management and rotation.
 - Configuration management and technical documentation.
+- Python application development.
+- CSV data validation and processing.
+- Statistical analysis and reliability estimation.
+- JSON serialization.
+- Command-line interface design.
+- Automated unit and integration testing.
+- Mocking and regression testing.
+- Data visualization with Matplotlib.
+- Virtual environments and dependency management.
+- Git-based version control and feature-branch development.
 
 ## Repository structure
 
@@ -426,9 +636,24 @@ This project provides practical experience with:
 music-server/
 ├── README.md
 ├── .gitignore
+├── .github/
+│   └── workflows/
+│       └── python-tests.yml
 ├── LICENSE
-└── config/
-    └── navidrome.example.toml
+├── config/
+│   └── navidrome.example.toml
+└── tools/
+    └── music-server-stats/
+        ├── README.md
+        ├── .gitignore
+        ├── stats.py
+        ├── visualize.py
+        ├── requirements-viz.txt
+        ├── data/
+        │   └── availability.sample.csv
+        └── tests/
+            ├── test_stats.py
+            └── test_visualize.py
 ```
 
 ## References
