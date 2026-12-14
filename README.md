@@ -1,5 +1,7 @@
 # Personal Music Server on Android
 
+[![Python tests](https://github.com/neri-iula/music-server/actions/workflows/python-tests.yml/badge.svg?branch=main)](https://github.com/neri-iula/music-server/actions/workflows/python-tests.yml)
+
 A personal music streaming server built using an old Samsung Galaxy A12, running Navidrome inside a Debian environment through Termux and PRoot-Distro.
 
 The server streams a local music library to another Android phone over the home network or remotely through Tailscale. It uses an existing microSD music collection without reorganizing or copying the files.
