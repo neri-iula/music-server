@@ -42,3 +42,22 @@ jobs:
 
       - name: Run complete test suite
         run: python -m unittest discover -s tests -v
+
+  server-tests:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Run server script tests
+        run: python -m unittest discover -s server/tests -v

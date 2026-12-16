@@ -1,0 +1,25 @@
+@TERMUX_HOME@/navidrome.log {
+    size 1M
+    rotate 3
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
+
+@TERMUX_HOME@/monitor.log {
+    size 256K
+    rotate 3
+    compress
+    missingok
+    notifempty
+}
+
+@TERMUX_HOME@/navidrome-boot.log {
+    size 256K
+    rotate 3
+    compress
+    missingok
+    notifempty
+}
