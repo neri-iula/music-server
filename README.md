@@ -242,6 +242,29 @@ The phone must be unlocked after a reboot before Android allows the relevant sto
 
 Tailscale is configured to reconnect automatically using Android's Always-on VPN setting and unrestricted battery usage.
 
+## Server deployment scripts
+
+The repository includes version-controlled scripts, shared configuration,
+configuration templates, and automated tests for the Android server deployment.
+
+The scripts are responsible for:
+
+- Automatic startup through Termux:Boot.
+- Graceful shutdown and persistent maintenance mode.
+- Periodic health and storage monitoring.
+- Controlled automatic recovery.
+- Availability measurement collection.
+- Log rotation.
+
+Device-specific settings, including the microSD card path and Navidrome
+port, are maintained in a separate local configuration file.
+
+The [server deployment guide](server/README.md) provides installation,
+configuration, migration, testing, and operational instructions.
+
+The refactored deployment scripts have passed offline regression testing.
+Validation on the physical Android server is pending.
+
 ## Monitoring
 
 A monitoring script runs periodically through Android's JobScheduler using Termux:API.
@@ -454,12 +477,33 @@ Visualization tests are skipped when Matplotlib is not installed.
 
 ### Continuous integration
 
-GitHub Actions is configured to run the Python test suite on pushes
-and pull requests.
+The project uses GitHub Actions to automatically verify both the reliability
+analytics application and the server deployment scripts on pushes and pull
+requests.
 
-The workflow verifies the standard-library statistical application
-before installing Matplotlib and executing the complete test suite
-in a clean Ubuntu environment using Python 3.14.
+The CI workflow contains two independent testing jobs:
+
+| Component | Automated tests |
+|---|---:|
+| Reliability analytics and visualization | 110 |
+| Server deployment scripts | 18 |
+| **Total** | **128** |
+
+The server script tests use simulated system commands and service responses,
+allowing operational logic to be tested on Linux without requiring access
+to an Android device.
+
+Automated tests complement, but do not replace, validation on the physical
+server.
+
+To run the server script tests locally from the repository root:
+
+```bash
+python3 -m unittest discover -s server/tests -v
+```
+
+Workflow configuration:
+[`.github/workflows/python-tests.yml`](.github/workflows/python-tests.yml)
 
 ### Measurement limitations
 
@@ -540,7 +584,13 @@ Startup and shutdown operations are protected by a shared lifecycle lock.
 - Navidrome listens on `0.0.0.0`, meaning it binds to all available network interfaces.
 - The server uses HTTP rather than independently configured HTTPS.
 - HTTP traffic on the local network is not independently encrypted. Remote traffic carried through Tailscale is encrypted by the VPN tunnel.
-- Server credentials and private configuration files should never be committed to the public repository.
+- Server credentials and private configuration files should never be committed to the repository.
+- Device-specific configuration is stored locally rather than committed
+  to the repository.
+- Runtime logs, availability measurements, PID files, and other operational
+  state must remain outside version control.
+- Local configuration files sourced by the shell scripts must contain
+  only trusted Bash assignments.
 
 ## Troubleshooting
 
@@ -604,9 +654,9 @@ Check the job registration and Termux:API installation.
 - Monitor CPU, memory, and device temperature.
 - Measure streaming performance and network latency.
 - Test log rotation under controlled conditions.
-- Publish sanitized startup, monitoring and shutdown scripts.
 - Add example graphical reports to the documentation.
 - Investigate automated transfer of monitoring measurements.
+- Implement backup and disaster recovery procedures.
 
 ## Learning outcomes
 
@@ -644,6 +694,20 @@ music-server/
 ├── LICENSE
 ├── config/
 │   └── navidrome.example.toml
+├── server/
+│   ├── .gitignore
+│   ├── README.md
+│   ├── config/
+│   │   ├── logrotate.conf.example
+│   │   └── music-server.example.conf
+│   ├── lib/
+│   │   └── common.sh
+│   ├── scripts/
+│   │   ├── monitor-music-server.sh
+│   │   ├── start-music-server.sh
+│   │   └── stop-music-server.sh
+│   └── tests/
+│       └── test_scripts.py
 └── tools/
     └── music-server-stats/
         ├── README.md
