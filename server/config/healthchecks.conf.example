@@ -1,0 +1,6 @@
+# Optional; copy to ~/.config/music-server/healthchecks.conf with mode 600.
+# This is a data file, NOT a Bash script. Use unquoted UUID ping URLs
+# from https://hc-ping.com/ (one per check). Leave a value empty to disable it.
+# Do not put actual URLs in this example or in Git.
+HEARTBEAT_URL=
+NAVIDROME_URL=

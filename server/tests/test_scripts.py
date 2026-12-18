@@ -16,6 +16,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Synthetic identifiers only; the curl mock never connects to any network.
+HEARTBEAT_URL = "https://hc-ping.com/00000000-0000-0000-0000-000000000001"
+NAVIDROME_URL = "https://hc-ping.com/00000000-0000-0000-0000-000000000002"
+
 
 class TestServerScripts(unittest.TestCase):
     def setUp(self):
@@ -44,9 +48,26 @@ class TestServerScripts(unittest.TestCase):
             MOCK_HTTP_FILE=str(self.home / "http-sequence"),
             MOCK_PGREP_STATUS="1",
             MOCK_START_EXIT="0",
+            MOCK_HC_EXIT="0",
+            MOCK_HC_BODY="OK",
+            MOCK_HC_STATUS="200",
         )
         self.mock("curl", """
-# Consume the next test response; never contact the network.
+# External requests must provide the URL via stdin rather than argv.
+# Consume a separate mocked response; never contact the network.
+if [ "$1" = "--disable" ]; then
+    [[ "$2" = "--config" && "$3" = "-" ]] || exit 98
+    for argument in "$@"; do
+        if [[ "$argument" == *hc-ping.com* ]]; then
+            touch "$HOME/credential-in-argv"
+            exit 98
+        fi
+    done
+    cat >> "$HOME/healthchecks.calls"
+    printf '%s\\n%s' "$MOCK_HC_BODY" "$MOCK_HC_STATUS"
+    exit "$MOCK_HC_EXIT"
+fi
+# Consume the next local HTTP probe response.
 if ! IFS= read -r status < "$MOCK_HTTP_FILE"; then
     echo "Unexpected HTTP probe" >&2
     exit 99
@@ -73,6 +94,7 @@ printf '%s' "$status"
 
     def tearDown(self):
         self.assertFalse((self.home / "unexpected-launch").exists())
+        self.assertFalse((self.home / "credential-in-argv").exists())
 
     def mock(self, name, body):
         path = self.bin / name
@@ -95,6 +117,26 @@ printf '%s' "$status"
     def rows(self):
         with (self.state / "availability.csv").open(newline="") as stream:
             return list(csv.DictReader(stream))
+
+    def healthchecks_config(self, content=None, mode=0o600):
+        config = self.config.parent / "healthchecks.conf"
+        if content is None:
+            content = f"HEARTBEAT_URL={HEARTBEAT_URL}\nNAVIDROME_URL={NAVIDROME_URL}\n"
+        config.write_text(content)
+        config.chmod(mode)
+        return config
+
+    def healthchecks_calls(self):
+        path = self.home / "healthchecks.calls"
+        if not path.exists():
+            return []
+        return path.read_text().splitlines()
+
+    def assert_healthchecks(self, *urls):
+        self.assertEqual(self.healthchecks_calls(), [f'url = "{url}"' for url in urls])
+
+    def monitor_log(self):
+        return (self.home / "monitor.log").read_text()
 
     def test_syntax(self):
         for path in [*ROOT.glob("scripts/*.sh"), *ROOT.glob("lib/*.sh")]:
@@ -222,11 +264,159 @@ printf '%s' "$status"
                          ("1", "1", "none"))
         self.assertFalse((self.home / "watchdog.calls").exists())
 
+    def test_healthchecks_disabled(self):
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertEqual(len(self.rows()), 1)
+        self.assertNotIn("Healthchecks", self.monitor_log())
+
+    def test_healthchecks_blank_configuration(self):
+        self.healthchecks_config("# optional\nHEARTBEAT_URL=\nNAVIDROME_URL=\n")
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_healthchecks_healthy(self):
+        self.healthchecks_config()
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertIn("monitor heartbeat signal accepted", self.monitor_log())
+        self.assertIn("Navidrome policy (healthy) signal accepted", self.monitor_log())
+        self.assertNotIn(HEARTBEAT_URL, self.monitor_log())
+        self.assertNotIn(NAVIDROME_URL, self.monitor_log())
+
+    def test_healthchecks_recovered(self):
+        self.healthchecks_config()
+        self.responses("000", "000", "302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertEqual(self.rows()[0]["startup_exit_code"], "0")
+
+    def test_healthchecks_transient_failure(self):
+        self.healthchecks_config()
+        self.responses("000", "302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertEqual(self.rows()[0]["startup_exit_code"], "none")
+
+    def test_healthchecks_unrecovered(self):
+        self.healthchecks_config()
+        self.responses("000", "000", "000")
+        self.env["MOCK_START_EXIT"] = "75"
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL + "/fail")
+        self.assertEqual(self.rows()[0]["http_final"], "000")
+
+    def test_healthchecks_http_error(self):
+        self.healthchecks_config()
+        self.responses("503")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL + "/fail")
+        self.assertFalse((self.home / "watchdog.calls").exists())
+
+    def test_healthchecks_maintenance(self):
+        self.healthchecks_config()
+        (self.state / "music-server.maintenance").touch()
+        self.responses("000")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertIn("Navidrome policy (maintenance) signal accepted", self.monitor_log())
+        self.assertEqual(self.rows()[0]["maintenance_end"], "1")
+
+    def test_healthchecks_one_check_enabled(self):
+        self.healthchecks_config(f"HEARTBEAT_URL={HEARTBEAT_URL}\nNAVIDROME_URL=\n")
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL)
+
+    def test_healthchecks_invalid_url(self):
+        invalid = "https://hc-ping.com.invalid/not-a-real-check"
+        self.healthchecks_config(f"HEARTBEAT_URL={invalid}\nNAVIDROME_URL={NAVIDROME_URL}\n")
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertNotIn(invalid, self.monitor_log())
+        self.assertIn("reporting skipped", self.monitor_log())
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_healthchecks_config_is_not_executed(self):
+        self.healthchecks_config(f"touch {self.home}/executed\n")
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertFalse((self.home / "executed").exists())
+        self.assertIn("reporting skipped", self.monitor_log())
+
+    def test_healthchecks_duplicate_urls(self):
+        self.healthchecks_config(f"HEARTBEAT_URL={HEARTBEAT_URL}\nNAVIDROME_URL={HEARTBEAT_URL}\n")
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertIn("reporting skipped", self.monitor_log())
+
+    def test_healthchecks_duplicate_setting(self):
+        self.healthchecks_config(
+            f"HEARTBEAT_URL={HEARTBEAT_URL}\nHEARTBEAT_URL={NAVIDROME_URL}\n"
+        )
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertIn("Duplicate Healthchecks heartbeat setting", self.monitor_log())
+
+    def test_healthchecks_symlink_rejected(self):
+        config = self.healthchecks_config()
+        target = self.home / "other-config"
+        config.rename(target)
+        config.symlink_to(target)
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertIn("private regular file", self.monitor_log())
+
+    def test_healthchecks_unsafe_permissions(self):
+        self.healthchecks_config(mode=0o644)
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks()
+        self.assertIn("private regular file", self.monitor_log())
+
+    def test_healthchecks_network_failure(self):
+        self.healthchecks_config()
+        self.env["MOCK_HC_EXIT"] = "28"
+        self.responses("000", "000", "302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertEqual(self.rows()[0]["startup_exit_code"], "0")
+        self.assertEqual(self.rows()[0]["http_final"], "302")
+        self.assertEqual(self.monitor_log().count("signal not confirmed"), 2)
+
+    def test_healthchecks_ignored_ping(self):
+        self.healthchecks_config()
+        self.env["MOCK_HC_BODY"] = "OK (not found)"
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertNotIn("signal accepted", self.monitor_log())
+        self.assertEqual(self.monitor_log().count("signal not confirmed"), 2)
+
+    def test_healthchecks_unexpected_http_status(self):
+        self.healthchecks_config()
+        self.env["MOCK_HC_STATUS"] = "302"
+        self.responses("302")
+        self.run_script("monitor")
+        self.assert_healthchecks(HEARTBEAT_URL, NAVIDROME_URL)
+        self.assertEqual(self.monitor_log().count("signal not confirmed"), 2)
+
     def test_monitor_overlap_is_skipped(self):
+        self.healthchecks_config()
         with (self.state / "music-server-monitor.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.run_script("monitor")
             self.assertFalse((self.state / "availability.csv").exists())
+            self.assert_healthchecks()
 
 
 if __name__ == "__main__":

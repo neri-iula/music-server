@@ -271,14 +271,15 @@ The scripts are responsible for:
 - Controlled automatic recovery.
 - Availability measurement collection.
 - Log rotation.
+- Optional external heartbeat and service-policy reporting.
 
 Device-specific settings, including the microSD card path and Navidrome port, are maintained in `~/.config/music-server/server.conf` in Termux. The shared helper is installed at `~/.local/lib/music-server/common.sh`. The port must match the value in Debian's Navidrome configuration.
 
 The [server deployment guide](server/README.md) provides installation, configuration, migration, testing, and operational instructions.
 
-The deployment scripts passed 18 offline regression tests and live-device migration validation on the Samsung Galaxy A12 running Android 13 on 16 December 2026.
+The original deployment scripts passed 18 offline regression tests and live-device migration validation on the Samsung Galaxy A12 running Android 13 on 16 December 2026.
 
-Verified operations include normal startup, graceful shutdown, maintenance mode, scheduled automatic recovery, recovery cooldown enforcement, availability measurement recording, and automatic startup and monitoring after a reboot and first unlock. A complete fresh installation on another device has not yet been tested.
+Verified operations include normal startup, graceful shutdown, maintenance mode, scheduled automatic recovery, recovery cooldown enforcement, availability measurement recording, and automatic startup and monitoring after a reboot and first unlock. A complete fresh installation on another device has not yet been tested. Optional external monitoring has passed offline regression tests; validation on the physical server and of email delivery is pending.
 
 ## Monitoring
 
@@ -349,6 +350,12 @@ The recovery mechanism includes:
 Recovery is deliberately conservative. A second probe confirms a failed connection (HTTP `000` or no status) before requesting startup. HTTP error responses that still come from a listening service do not trigger automatic restart. The startup script refuses to launch a duplicate instance if it detects an existing Navidrome process or an occupied HTTP endpoint. It does not forcibly terminate a running but unresponsive launcher.
 
 Automatic recovery has been manually verified by terminating Navidrome and allowing the scheduled monitoring job to restore service.
+
+### Optional external monitoring
+
+The monitor supports two optional [Healthchecks.io](https://healthchecks.io/) checks: a monitoring heartbeat and a Navidrome expected-health check evaluated after automatic recovery. The provider sends email alerts without requiring email-sending credentials on the Android server. Maintenance is treated as an expected operating state, not as evidence of playback availability.
+
+Only signals and ordinary connection metadata leave the device; detailed diagnostics remain in local logs and the availability CSV. External checks are disabled unless configured and do not replace local recovery or logging. Missing heartbeats indicate lost reporting, not a proven power or connectivity failure. See the [external monitoring setup](server/README.md#optional-external-monitoring-and-email-alerts) for configuration, privacy considerations, validation and disabling instructions.
 
 ### Availability measurements
 
@@ -498,8 +505,8 @@ The CI workflow contains two independent testing jobs:
 | Component | Automated tests |
 |---|---:|
 | Reliability analytics and visualization | 110 |
-| Server deployment scripts | 18 |
-| **Total** | **128** |
+| Server deployment scripts | 36 |
+| **Total** | **146** |
 
 The server script tests use simulated system commands and service responses, allowing operational logic to be tested on Linux without requiring access to an Android device.
 
@@ -659,13 +666,14 @@ See the [server deployment guide](server/README.md) for additional diagnostics a
 - Automatic recovery depends on Android allowing the monitoring job to execute.
 - Local HTTP health checks cannot detect every network or playback failure.
 - Periodic monitoring cannot guarantee detection of short interruptions between observations.
-- No remote alerting system is configured.
+- External reporting is optional, depends on the hosted provider and email delivery, and is not an end-to-end Tailscale or playback check.
 - HTTPS is not independently configured on Navidrome.
 
 ## Possible future improvements
 
 - Configure independent HTTPS access.
-- Add external monitoring and remote notifications.
+- Validate external monitoring and email notifications on the A12.
+- Investigate end-to-end remote access checks and storage-specific alerts.
 - Monitor CPU, memory, and device temperature.
 - Measure streaming performance and network latency.
 - Test log rotation under controlled conditions.
@@ -713,6 +721,7 @@ music-server/
 │   ├── .gitignore
 │   ├── README.md
 │   ├── config/
+│   │   ├── healthchecks.conf.example
 │   │   ├── logrotate.conf.example
 │   │   └── music-server.example.conf
 │   ├── lib/

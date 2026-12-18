@@ -246,3 +246,100 @@ if ! logrotate \
     "$HOME/.config/logrotate.conf"; then
     log "WARNING: Log rotation encountered an error."
 fi
+
+# Optional outbound reporting; local work above must finish first.
+# Read a data-only private file. Never source it or put ping URLs in curl argv.
+report_healthchecks() (
+    set +x
+    local config="$HOME/.config/music-server/healthchecks.conf"
+    local heartbeat_url="" navidrome_url="" line permissions
+    local seen_heartbeat=0 seen_navidrome=0
+    local url_pattern='^https://hc-ping\.com/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+    # Missing configuration is the normal, disabled state.
+    if [[ ! -e "$config" && ! -L "$config" ]]; then
+        return 0
+    fi
+
+    permissions=$(stat -c '%a' "$config" 2>/dev/null)
+    if [[ ! -f "$config" || -L "$config" || ! -O "$config" ||
+          ! -r "$config" || ( "$permissions" != 600 && "$permissions" != 400 ) ]]; then
+        log "WARNING: Healthchecks configuration must be a private regular file owned by the Termux user (mode 600 or 400)."
+        return 0
+    fi
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            ""|\#*) ;;
+            HEARTBEAT_URL=*)
+                if (( seen_heartbeat )); then
+                    log "WARNING: Duplicate Healthchecks heartbeat setting; reporting skipped."
+                    return 0
+                fi
+                seen_heartbeat=1
+                heartbeat_url=${line#HEARTBEAT_URL=}
+                ;;
+            NAVIDROME_URL=*)
+                if (( seen_navidrome )); then
+                    log "WARNING: Duplicate Healthchecks Navidrome setting; reporting skipped."
+                    return 0
+                fi
+                seen_navidrome=1
+                navidrome_url=${line#NAVIDROME_URL=}
+                ;;
+            *)
+                log "WARNING: Invalid Healthchecks configuration line; reporting skipped."
+                return 0
+                ;;
+        esac
+    done < "$config"
+
+    if [[ ( -n "$heartbeat_url" && ! "$heartbeat_url" =~ $url_pattern ) ||
+          ( -n "$navidrome_url" && ! "$navidrome_url" =~ $url_pattern ) ||
+          ( -n "$heartbeat_url" && "$heartbeat_url" == "$navidrome_url" ) ]]; then
+        log "WARNING: Healthchecks requires distinct HTTPS UUID ping URLs; reporting skipped."
+        return 0
+    fi
+
+    send_ping() {
+        local label="$1" url="$2" response
+
+        # Do not follow redirects, load .curlrc, print the response, or pass
+        # the secret URL on the command line. Send an empty POST over HTTPS.
+        # Healthchecks can also return HTTP 200 for an ignored/unknown ping,
+        # so check the response body instead of trusting the status alone.
+        if response=$(printf 'url = "%s"\n' "$url" |
+            curl --disable --config - --proto '=https' \
+                --connect-timeout 4 --max-time 8 --silent --fail \
+                --data '' --write-out '\n%{http_code}' 2>/dev/null) &&
+            [[ "$response" == $'OK\n200' || "$response" == $'OK\n\n200' ]]; then
+            log "INFO: Healthchecks $label signal accepted."
+        else
+            log "WARNING: Healthchecks $label signal not confirmed."
+        fi
+    }
+
+    if [[ -n "$heartbeat_url" ]]; then
+        send_ping "monitor heartbeat" "$heartbeat_url"
+    fi
+
+    if [[ -n "$navidrome_url" ]]; then
+        # This check expresses the expected operating policy, not continuous
+        # playback availability. Planned maintenance is an expected state.
+        if [[ "$MAINTENANCE_START" == 1 || "$MAINTENANCE_END" == 1 || -f "$MAINTENANCE" ]]; then
+            send_ping "Navidrome policy (maintenance)" "$navidrome_url"
+        else
+            case "$LAST_HTTP_STATUS" in
+                2[0-9][0-9]|3[0-9][0-9])
+                    send_ping "Navidrome policy (healthy)" "$navidrome_url"
+                    ;;
+                *)
+                    send_ping "Navidrome policy (failure)" "$navidrome_url/fail"
+                    ;;
+            esac
+        fi
+    fi
+    return 0
+)
+
+report_healthchecks || log "WARNING: Healthchecks reporting encountered an error."
