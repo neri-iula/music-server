@@ -319,10 +319,23 @@ Create a project in Healthchecks.io and configure the email integration. Use two
 
 | Check name | Period | Grace time |
 |---|---:|---:|
-| Monitoring heartbeat | 15 minutes | 30 minutes |
-| Navidrome expected health (maintenance OK) | 15 minutes | 30 minutes |
+| Monitoring heartbeat | 15 minutes | 105 minutes |
+| Navidrome expected health (maintenance OK) | 15 minutes | 105 minutes |
 
-A missing signal is normally reported 45 minutes after the last timely success. Android scheduling is not exact, and the signal cannot identify why the device stopped reporting. Consider increasing the grace period if legitimate scheduling delays repeatedly cause alerts.
+A missing signal is normally reported two hours after the last
+successful signal. The extended grace time accommodates delays
+observed in Android JobScheduler execution without treating every
+delayed monitoring check as a service outage.
+
+An explicit failure signal is not subject to this missing-signal
+timeout. If monitoring executes and Navidrome remains unavailable
+after any attempted recovery, the monitor reports the failure
+directly.
+
+The grace time affects external notifications only. It does not
+change the local monitoring period, recovery behavior, or the
+45-minute default monitoring-gap threshold used by the reliability
+analytics application.
 
 The heartbeat means the monitor reached its reporting step, not that every local diagnostic succeeded. The Navidrome check evaluates the **final** local HTTP observation outside maintenance, including after any recovery attempt. HTTP 2xx or 3xx is accepted; other or absent statuses send a failure signal. An automatically recovered or transient failure therefore does not generate a service-down alert. The raw details remain in the local log and CSV.
 
