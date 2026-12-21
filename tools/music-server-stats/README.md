@@ -4,7 +4,7 @@ A Python command-line application for analyzing monitoring data collected from a
 
 The application processes CSV measurements produced by the server's monitoring system and generates reliability statistics, structured reports and graphical visualizations. It is an offline analysis tool, not an independent external monitor.
 
-See the [main project README](../../README.md) for the server architecture and data export procedure, and the [server deployment guide](../../server/README.md) for the monitoring scripts.
+See the [project overview](../../README.md) for the architecture and scope, and the [server operations guide](../../server/README.md) for monitoring and [exporting measurements](../../server/README.md#exporting-monitoring-data).
 
 ## Features
 
@@ -51,7 +51,7 @@ music-server-stats/
 
 ## Installation
 
-The statistical engine uses only the Python standard library. The application has been developed and tested using Python 3.14. Run commands in this guide from the `tools/music-server-stats/` directory.
+The statistical engine uses only the Python standard library. The reference Python version is 3.14. Run commands in this guide from the `tools/music-server-stats/` directory.
 
 Graphical visualization requires Matplotlib.
 
@@ -78,7 +78,7 @@ Analyze the bundled sample dataset:
 python3 stats.py
 ```
 
-Analyze a custom dataset (first export and copy your actual monitoring CSV as described in the [main README](../../README.md#exporting-monitoring-data)):
+Analyze a custom dataset (first export and copy your actual monitoring CSV as described in the [server guide](../../server/README.md#exporting-monitoring-data)):
 
 ```bash
 python3 stats.py data/availability.real.csv
@@ -242,13 +242,13 @@ From this directory, run the complete test suite with the optional visualization
 python -m unittest discover -s tests -v
 ```
 
-The test suite currently contains 110 tests covering statistical calculations, CSV validation, edge cases, report generation, visualization data and command-line integration.
+The tests cover statistical calculations, CSV validation, edge cases, report generation, visualization data and command-line integration. The [CI workflow](../../.github/workflows/python-tests.yml) runs the standard-library tests separately before installing the visualization dependencies and running the full suite.
 
 Visualization tests are skipped when Matplotlib is not installed.
 
 ## Privacy
 
-Real monitoring datasets, virtual environments, generated reports and Python bytecode are excluded from version control.
+Keep real monitoring datasets and generated reports private. Real datasets in `data/`, virtual environments, generated files in `reports/`, and Python bytecode are ignored by Git; custom paths may need additional ignore rules. Review files before staging them.
 
 The bundled sample dataset is provided for demonstration and reproducible testing.
 
