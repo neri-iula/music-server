@@ -14,6 +14,7 @@ The repository uses example configuration rather than committing a particular ph
 | `lib/common.sh` | `~/.local/lib/music-server/common.sh` |
 | `config/music-server.example.conf` | `~/.config/music-server/server.conf` (edited locally) |
 | `config/logrotate.conf.example` | `~/.config/logrotate.conf` (rendered locally) |
+| `config/healthchecks.conf.example` | `~/.config/music-server/healthchecks.conf` (optional, edited locally) |
 | `tests/test_scripts.py` | Not installed on Android; offline regression tests |
 
 ## Prerequisites
@@ -35,7 +36,7 @@ From the repository root:
 python3 -m unittest discover -s server/tests -v
 ```
 
-The 18 standard-library tests require Linux, Python 3, Bash, `flock`, and standard command-line utilities. They create temporary directories and mock the Android, network, and PRoot service commands. These tests do **not** operate the phone, test a real Debian startup, or send a signal to a live Navidrome process. They also run in a separate job in the [repository CI workflow](../.github/workflows/python-tests.yml).
+The 36 standard-library tests require Linux, Python 3, Bash, `flock`, and standard command-line utilities. They create temporary directories and mock the Android, network, and PRoot service commands. These tests do **not** operate the phone, test a real Debian startup, or send a signal to a live Navidrome process. They also run in a separate job in the [repository CI workflow](../.github/workflows/python-tests.yml).
 
 ## Installation on a new deployment
 
@@ -300,11 +301,75 @@ If a test fails, preserve the logs, keep or re-enter maintenance mode, and suspe
 | `~/.termux/boot/start-music-server.sh` | Normal boot-style start, respects maintenance |
 | `~/.termux/boot/start-music-server.sh --resume` | Explicitly clears maintenance and requests startup |
 | `~/bin/stop-music-server.sh` | Enables persistent maintenance mode and requests graceful shutdown |
-| `~/bin/monitor-music-server.sh` | Performs a health check, may request recovery, records CSV and rotates logs |
+| `~/bin/monitor-music-server.sh` | Performs a health check, may request recovery, records CSV, rotates logs and optionally sends external checks |
 
 The monitoring job invokes the start script with `--watchdog` only after a second failed connection probe. It does not restart a server that returns an HTTP error response, or forcibly kill a running but unresponsive launcher. Automatic watchdog launch attempts are limited to one per hour; ordinary boot-time startup and explicit resume are not subject to that cooldown. Maintenance mode also inhibits ordinary boot-time startup. Startup exit code 75 means the request was deferred because of lifecycle lock contention, maintenance mode or cooldown. An overlapping monitor invocation exits without recording an additional measurement.
 
 Do not use a broad `pkill -f navidrome` command: the PRoot launcher and its child both contain the Navidrome command line.
+
+## Optional external monitoring and email alerts
+
+The monitoring script can send two independent checks to [Healthchecks.io](https://healthchecks.io/) after its existing local monitoring, recovery, CSV recording and log rotation work. This feature is disabled by default; no new local daemon, email-sending credentials, public ports or access to Navidrome are required. The hosted service delivers its own email notifications.
+
+### Check configuration
+
+Create a project in Healthchecks.io and configure the email integration. Use two separate UUID-based checks with the following simple schedules. The check names explain their meaning rather than claiming continuous playback availability.
+
+| Check name | Period | Grace time |
+|---|---:|---:|
+| A12 monitoring heartbeat | 15 minutes | 30 minutes |
+| Navidrome expected health (maintenance OK) | 15 minutes | 30 minutes |
+
+A missing signal is normally reported 45 minutes after the last timely success. Android scheduling is not exact, and the signal cannot identify why the device stopped reporting. Consider increasing the grace period if legitimate scheduling delays repeatedly cause alerts.
+
+The heartbeat means the monitor reached its reporting step, not that every local diagnostic succeeded. The Navidrome check evaluates the **final** local HTTP observation outside maintenance, including after any recovery attempt. HTTP 2xx or 3xx is accepted; other or absent statuses send a failure signal. An automatically recovered or transient failure therefore does not generate a service-down alert. The raw details remain in the local log and CSV.
+
+If maintenance is observed at either end of a check, or the maintenance marker is present when reporting, the Navidrome policy reports success: the stopped service is an expected operating state. This may produce a restoration email when entering maintenance after an outage; it does not mean playback has resumed. The heartbeat continues during maintenance. Both checks can alert if the entire A12 or its network becomes unreachable.
+
+### Enable on the phone
+
+Install the updated monitor using the deployment instructions above. For an existing installation, since only the monitoring script changes, cancel job 4533 and verify that the monitor lock is available before replacing it. Back up the current monitor outside the boot directory, verify the staged script and install it with mode 700; leave Navidrome running. The shared helper and boot/stop scripts are unchanged. Re-register job 4533 after verification. Do not copy the secrets file from elsewhere in the repository or to shared storage.
+
+In Termux, with `src` referring to the private staged `server/` directory, create the optional configuration:
+
+```bash
+if [ ! -e "$HOME/.config/music-server/healthchecks.conf" ]; then
+    install -m 600 "$src/config/healthchecks.conf.example" \
+        "$HOME/.config/music-server/healthchecks.conf"
+fi
+
+chmod 600 "$HOME/.config/music-server/healthchecks.conf"
+nano "$HOME/.config/music-server/healthchecks.conf"
+```
+
+Paste each check's complete HTTPS UUID ping URL after its respective equals sign. This is a data file, not a shell script. Do not add quotes or spaces around the assignment; leave a value blank to disable that check. Only blank lines, comments starting with `#`, and the two named settings are supported.
+
+```text
+HEARTBEAT_URL=https://hc-ping.com/YOUR-HEARTBEAT-UUID
+NAVIDROME_URL=https://hc-ping.com/YOUR-NAVIDROME-UUID
+```
+
+These are placeholders, not actual credentials. Use the lowercase UUID URLs provided by the dashboard, not project-wide ping keys. The file must be a regular, non-symlink file owned by the Termux user with mode 600 (or 400). Do not share its contents, commit it, store it on shared storage, or include it in unprotected backups.
+
+Run a manual monitoring check, inspect the latest local logs and confirm both entries in the dashboard:
+
+```bash
+"$HOME/bin/monitor-music-server.sh"
+tail -n 15 "$HOME/monitor.log"
+tail -n 3 "$HOME/.local/state/availability.csv"
+```
+
+With a healthy server and two configured checks, expect `Healthchecks monitor heartbeat signal accepted.` and `Healthchecks Navidrome policy (healthy) signal accepted.` in the monitor log. Confirm actual email delivery independently, using a disposable test check or a controlled test; acceptance of a ping does not guarantee delivery of an email. Keep test incidents separate from real outages.
+
+### Security, failure handling and disabling
+
+Signals are empty HTTPS POST requests to the configured per-check URLs; only success/failure, timing and ordinary connection metadata are conveyed. The URLs are handed to curl through standard input rather than command-line arguments. Curl's default configuration file is ignored, certificate verification remains enabled, and redirects are not followed. Each attempt is bounded by an eight-second timeout; failed attempts log a generic warning and do not change recovery decisions, the availability CSV or local monitoring results. No response body or credential is printed in the log. Local operation does not require the external service.
+
+A valid heartbeat URL can be used to spoof monitoring signals, so treat it as a secret. If leaked, delete/recreate the affected UUID-based check and replace its URL locally. See [the Healthchecks ping API](https://healthchecks.io/docs/http_api/) and [privacy policy](https://healthchecks.io/privacy/).
+
+For extended planned work during which the monitor itself will not execute, pause the external checks in the dashboard. To disable external reporting permanently, pause or delete the checks in the dashboard and remove the private configuration file (or empty both settings). The local monitor, recovery and existing statistics continue to work unchanged. The optional configuration file and secrets are never delivered as part of the repository.
+
+This is not an end-to-end remote access test. Tailscale failures, login problems and audio streaming failures can occur even when both checks are up. The hosted monitoring and email delivery service can also fail independently.
 
 ## Logs and data
 
@@ -351,8 +416,8 @@ Verified operations:
 - Automatic server startup after reboot and first unlock.
 - Persistence of scheduled monitoring across reboots.
 
-All 18 offline regression tests also passed.
+The original 18 deployment regression tests passed. The optional external reporting integration adds 18 mocked-network tests, for 36 server tests in total. The new integration has passed offline tests; live-device and hosted email delivery validation are pending.
 
 Validation was performed by migrating an existing working deployment. A completely fresh installation on another device has not yet been tested.
 
-The watchdog cannot run if Android shuts down Termux and its scheduled jobs, and it cannot detect all remote-network/streaming failures. A wake lock does not guarantee process survival. Log rotation retains the original thresholds and copytruncate behavior; threshold-triggered rotation and interaction with live writers should be verified separately. Local monitoring is not a substitute for independent external monitoring and remote notifications.
+The watchdog cannot run if Android shuts down Termux and its scheduled jobs, and it cannot detect all remote-network/streaming failures. A wake lock does not guarantee process survival. Log rotation retains the original thresholds and copytruncate behavior; threshold-triggered rotation and interaction with live writers should be verified separately. Optional external heartbeat checks cover missed monitoring runs but do not verify remote streaming.

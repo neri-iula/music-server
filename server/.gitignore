@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 server.conf
 logrotate.conf
+
+healthchecks.conf
