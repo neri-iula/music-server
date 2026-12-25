@@ -214,7 +214,7 @@ Verify actual playback from another tailnet device, then test a controlled reboo
 
 ## Updating an existing deployment
 
-Use this procedure when replacing the managed scripts or shared helper. Do not overwrite a working boot script while the service or watchdog is active. Preserve the Navidrome data directory, music library, historical CSV and operational state. This is a script/configuration rollback procedure, not a complete disaster-recovery backup.
+Use this procedure when replacing the managed scripts or shared helper. Do not overwrite a working boot script while the service or watchdog is active. Preserve the Navidrome data directory, music library, historical CSV and operational state. This is a script/configuration rollback procedure, not a complete recovery backup. For application data and private configuration, see [manual backup and restoration](backup-restore.md).
 
 ### 1. Back up the current deployment
 
@@ -435,7 +435,7 @@ logrotate -d -s "$HOME/.local/state/logrotate.status" \
     "$HOME/.config/logrotate.conf"
 ```
 
-Controlled threshold-triggered rotation and interaction with live writers have not yet been validated. Avoid forcing rotation of the live logs merely to check the configuration. The availability CSV is not rotated by this configuration. `copytruncate` can lose writes made during the copy/truncation window; retention thresholds are not a guarantee of lossless logging.
+Controlled tests on the reference phone using logrotate 3.22.0 and isolated synthetic log files verified that files below the thresholds are not rotated, that four successive above-threshold rotations retain three archives per log, that compression and delayed compression work, and that compressed archives pass integrity checks. A separate open-file-descriptor test verified that `copytruncate` preserved the inode and accepted writes after rotation. Production logs were not used for these tests. Avoid forcing rotation of the live logs merely to check the configuration. The availability CSV is not rotated by this configuration. `copytruncate` can lose writes made during the copy/truncation window; retention thresholds are not a guarantee of lossless logging.
 
 ### Exporting monitoring data
 
@@ -525,5 +525,9 @@ The reference deployment has been verified on the Samsung Galaxy A12 running And
 - CSV continuity and scheduled monitoring after reboot and first unlock.
 - Optional heartbeat and Navidrome policy reporting during normal operation, maintenance and recovery, including after reboot.
 - Email notification behavior using a disposable external check (failure, restoration and missing-signal alerts).
+- Manual and autonomous private CSV synchronization, with successful hosted report generation and publication. See [metrics synchronization](metrics-sync.md).
+- Controlled log rotation with synthetic files, including retention, compression and open-file-descriptor behavior.
+
+The [manual backup and restoration guide](backup-restore.md) documents a separate off-device recovery procedure. Its archive and CSV recovery logic has been checked offline; an actual encrypted backup and complete Android restoration remain unverified.
 
 Offline regression tests exercise the script logic with simulated commands. A completely fresh end-to-end installation on another device remains unverified. A wake lock does not guarantee process survival; neither the watchdog nor local HTTP probes guarantee remote playback. The hosted checks depend on scheduled reporting and the provider, and are not independent probes of the music service.
