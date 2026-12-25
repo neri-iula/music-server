@@ -1,0 +1,122 @@
+name: Generate reliability report
+
+on:
+  push:
+    branches: [main]
+    paths: [availability.csv]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: metrics-report-main
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MPLBACKEND: Agg
+      TZ: UTC
+      ANALYTICS_REF: c17f2b17fefe7991c3b4aca45f38aaeb92d082c9
+
+    steps:
+      - name: Check out private metrics repository
+        uses: actions/checkout@v7
+        with:
+          path: metrics
+          ref: ${{ github.sha }}
+          persist-credentials: true
+
+      - name: Check out public analytics code at reviewed revision
+        uses: actions/checkout@v7
+        with:
+          repository: neri-iula/music-server
+          ref: ${{ env.ANALYTICS_REF }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: source/tools/music-server-stats/requirements-viz.txt
+
+      - name: Install visualization dependencies
+        run: python -m pip install -r source/tools/music-server-stats/requirements-viz.txt
+
+      - name: Generate rolling 24-hour report and charts
+        shell: bash
+        run: |
+          set -euo pipefail
+          analytics="$GITHUB_WORKSPACE/source/tools/music-server-stats"
+          metrics="$GITHUB_WORKSPACE/metrics"
+          output="$metrics/reports/latest"
+          window_csv="$RUNNER_TEMP/metrics-window.csv"
+          mkdir -p "$output"
+          # Filter only once, so every report uses exactly the same observations.
+          python - "$analytics" "$metrics/availability.csv" "$window_csv" "$output/metadata.json" <<'PY'
+          import csv
+          import hashlib
+          import json
+          import os
+          import sys
+          import time
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          analytics, source, window, metadata = map(Path, sys.argv[1:])
+          sys.path.insert(0, str(analytics))
+          from stats import EXPECTED_FIELDS, filter_recent_checks, load_checks
+
+          checks = load_checks(source)
+          now = int(time.time())
+          recent = filter_recent_checks(checks, days=1, now=now)
+          with window.open("w", encoding="utf-8", newline="") as file:
+              writer = csv.DictWriter(file, fieldnames=EXPECTED_FIELDS)
+              writer.writeheader()
+              writer.writerows(recent)
+
+          def utc(timestamp):
+              return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+
+          latest = max((int(row["check_started"]) for row in checks), default=None)
+          metadata.write_text(json.dumps({
+              "generated_at_utc": utc(now),
+              "window_start_utc": utc(now - 86400),
+              "window_end_utc": utc(now),
+              "measurements_in_window": len(recent),
+              "latest_measurement_utc": utc(latest) if latest is not None else None,
+              "dataset_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+              "dataset_revision": os.environ["GITHUB_SHA"],
+              "analytics_revision": os.environ["ANALYTICS_REF"],
+              "monitoring_gap_threshold_minutes": 45
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+          python "$analytics/stats.py" "$window_csv" > "$output/report.txt"
+          python "$analytics/stats.py" "$window_csv" --format json > "$output/report.json"
+          python "$analytics/visualize.py" "$window_csv" --format svg --output-dir "$output"
+
+      - name: Publish latest report without overwriting newer measurements
+        working-directory: metrics
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin main
+          if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "Repository has advanced; skip stale report. New CSV push schedules a new run."
+            exit 0
+          fi
+          git add -- reports/latest/
+          if git diff --cached --quiet; then
+            echo "Reports unchanged."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Generate latest reliability report"
+          git push origin HEAD:main

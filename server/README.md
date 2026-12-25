@@ -13,7 +13,9 @@ This guide covers deploying, operating and troubleshooting the Termux-side scrip
 | `config/music-server.example.conf` | `~/.config/music-server/server.conf` (edited locally) |
 | `config/logrotate.conf.example` | `~/.config/logrotate.conf` (rendered locally) |
 | `config/healthchecks.conf.example` | `~/.config/music-server/healthchecks.conf` (optional, edited locally) |
-| `tests/test_scripts.py` | Not installed on Android; offline regression tests |
+| `scripts/sync-metrics.sh` | `~/bin/sync-metrics.sh` (optional) |
+| `config/metrics-repository.example` | `~/.config/music-server/metrics-repository` (optional) |
+| `tests/test_scripts.py`, `tests/test_sync_metrics.py` | Not installed on Android; offline regression tests |
 
 ## Prerequisites
 
@@ -34,7 +36,7 @@ From the repository root:
 python3 -m unittest discover -s server/tests -v
 ```
 
-The standard-library tests require Linux, Python 3, Bash, `flock`, and standard command-line utilities. They create temporary directories and mock the Android, network, and PRoot service commands. These tests do **not** operate the phone, test a real Debian startup, send a signal to a live Navidrome process, or contact the external monitoring provider. They also run in a separate job in the [repository CI workflow](../.github/workflows/python-tests.yml).
+The standard-library tests require Linux, Python 3, Bash, Git, `flock`, and standard command-line utilities. They create temporary directories and isolated Git repositories, and mock the Android, network, and PRoot service commands. These tests do **not** operate the phone, test a real Debian startup, send a signal to a live Navidrome process, or contact the external monitoring provider. They also run in a separate job in the [repository CI workflow](../.github/workflows/python-tests.yml).
 
 ## Installation on a new deployment
 
@@ -454,7 +456,9 @@ adb pull /sdcard/Download/music-server-availability.csv \
     tools/music-server-stats/data/availability.real.csv
 ```
 
-Verify the copy and remove the temporary shared-storage export when no longer needed. Keep the original in Termux private storage and do not commit real datasets. Continue with the [analytics guide](../tools/music-server-stats/README.md).
+Verify the copy and remove the temporary shared-storage export when no longer needed. Keep the original in Termux private storage and do not commit real datasets to the public source repository. Continue with the [analytics guide](../tools/music-server-stats/README.md).
+
+For an optional automatic off-device CSV copy and daily graphical reports, see the [private metrics synchronization guide](metrics-sync.md). This is separate from the primary monitoring job and does not require stopping Navidrome.
 
 ## Troubleshooting
 

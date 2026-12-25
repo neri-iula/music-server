@@ -14,6 +14,7 @@ This is a personal infrastructure project with reproducible deployment and opera
 - Record logs and structured availability measurements, with size-based log rotation.
 - Optionally send monitoring heartbeat and service-health signals to [Healthchecks.io](https://healthchecks.io/) for email alerts.
 - Analyze historical measurements offline using Python, with terminal and JSON reports and four graphical visualizations.
+- Optionally synchronize metrics to a separate private GitHub repository and generate daily reports using GitHub Actions.
 
 ## Reference environment
 
@@ -53,6 +54,8 @@ flowchart LR
     J -.->|Optional heartbeat / policy| H["Healthchecks.io"]
     H -.->|Email| U["Owner"]
     CSV -->|Manual export| A["Offline Python analytics"]
+    CSV -.->|Optional daily sync| M["Private metrics repository"]
+    M --> G["GitHub Actions reports"]
 ```
 
 PRoot-Distro supplies a Debian userspace sharing the Android kernel; it is not a virtual machine. The existing music files are accessed through a bind mount, while application data and operational state remain on the device. Monitoring and recovery run locally even when external reporting is disabled.
@@ -65,6 +68,7 @@ Follow these guides in order for a new deployment, or use the operational guide 
 |---|---|
 | [Initial setup](docs/setup.md) | Install Termux, Debian, FFmpeg, Navidrome and Tailscale; verify playback |
 | [Server operations](server/README.md) | Deploy and configure scripts, schedule checks, enable optional alerts, operate and troubleshoot the server |
+| [Optional metrics synchronization](server/metrics-sync.md) | Back up the CSV to a separate private repository and generate daily reports |
 | [Reliability analytics](tools/music-server-stats/README.md) | Export and analyze monitoring measurements, generate reports and understand the estimation methodology |
 
 On an already configured server, the usual controls in Termux are:
@@ -84,13 +88,14 @@ Startup, graceful shutdown, maintenance, scheduled recovery, cooldown, measureme
 - Android can defer scheduled checks or terminate background processes. A wake lock does not guarantee survival; the watchdog needs Termux and its scheduled job to run.
 - The nominal monitoring period is 15 minutes. HTTP observations provide an estimate of local service availability, not continuous uptime or successful playback.
 - External heartbeat reports can detect a loss of reporting, but cannot distinguish power loss, connectivity failure, job cancellation or other causes. They do not independently test Tailscale or audio playback.
+- Optional private metrics synchronization is offline-tested; Android and hosted workflow deployment must be verified separately.
 - Log rotation is configured and dry-run validated; controlled threshold-triggered rotation testing remains outstanding.
 
 ## Security and private data
 
 The reference deployment uses Tailscale for remote access without public port forwarding. Navidrome listens on all IPv4 interfaces and serves HTTP; the Tailscale tunnel protects remote traffic, but direct LAN HTTP is not independently encrypted. Use a trusted network, restrict access to intended tailnet devices, and do not expose the HTTP port publicly.
 
-Keep actual credentials, per-check ping URLs, device-specific configuration, logs, databases and real availability measurements outside version control. The repository uses example configuration and synthetic test data instead of live credentials and measurements. See the [external monitoring configuration](server/README.md#optional-external-monitoring-and-email-alerts) for its privacy and operational implications.
+Keep actual credentials, per-check ping URLs, device-specific configuration, logs, databases and real availability measurements out of this public source repository. Optional real CSV synchronization uses a separate private repository; its dedicated SSH key stays in Termux private storage. The repository uses example configuration and synthetic test data instead of live credentials and measurements. See the [external monitoring configuration](server/README.md#optional-external-monitoring-and-email-alerts) for its privacy and operational implications.
 
 ## Testing
 
@@ -124,7 +129,7 @@ Remaining planned work is limited to operational safeguards:
 - Document and validate backup and recovery of music, application data and local configuration.
 - Test log rotation under controlled conditions.
 
-Additional telemetry, automated data transfer, independent HTTPS, remote playback checks or further tools are optional and should be considered only when an operational need or a specific learning objective justifies them. Broad device support and production availability guarantees are outside this project's scope.
+Additional telemetry, independent HTTPS, remote playback checks or further tools are optional and should be considered only when an operational need or a specific learning objective justifies them. Broad device support and production availability guarantees are outside this project's scope.
 
 ## Repository layout
 
