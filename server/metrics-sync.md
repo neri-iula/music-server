@@ -23,7 +23,7 @@ and Healthchecks notifications.
 
 This is a small off-device copy of the monitoring history, not a backup
 of the music collection, Navidrome database, configuration, or credentials.
-The CSV remains authoritative on the phone.
+The CSV remains authoritative on the phone. For application data and local configuration, see [manual backup and restoration](backup-restore.md).
 
 A scheduled period is a request, not an exact time of day. If Android
 delays a job or the network is unavailable, the next successful sync
@@ -270,6 +270,11 @@ Run the offline regression tests on Fedora from the public repository:
 python3 -m unittest discover -s server/tests -v
 ```
 
-Tests use isolated Git repositories without actual credentials. Physical
-Android scheduling, SSH authentication and the hosted Actions workflow
-must be validated separately using the steps above.
+Tests use isolated Git repositories without actual credentials. The
+reference Android deployment has also verified SSH authentication with
+the dedicated deploy key, a manual upload, an autonomously scheduled
+upload and the hosted Actions workflow. The generated report metadata
+identified the synchronized dataset revision. Persisted registration of
+both jobs was confirmed; autonomous synchronization after a subsequent
+reboot has not been separately validated. Repeat the deployment checks
+on your own device and after relevant changes.

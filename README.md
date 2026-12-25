@@ -15,13 +15,14 @@ This is a personal infrastructure project with reproducible deployment and opera
 - Optionally send monitoring heartbeat and service-health signals to [Healthchecks.io](https://healthchecks.io/) for email alerts.
 - Analyze historical measurements offline using Python, with terminal and JSON reports and four graphical visualizations.
 - Optionally synchronize metrics to a separate private GitHub repository and generate daily reports using GitHub Actions.
+- Follow a manual encrypted backup and recovery procedure for application data and local configuration.
 
 ## Reference environment
 
 | Component | Tested configuration |
 |---|---|
 | Server | Samsung Galaxy A12 Nacho (SM-A127F/DSN), Android 13 |
-| Linux userspace | [Debian](https://www.debian.org/) 13 (Trixie), ARM64, through [Termux](https://termux.dev/en/) / [PRoot-Distro](https://github.com/termux/proot-distro) 5.10.3 |
+| Linux userspace | [Debian](https://www.debian.org/) 13 (Trixie), ARM64, through [Termux](https://termux.dev/en/) / [PRoot-Distro](https://github.com/termux/proot-distro) 5.12.0 |
 | Music server | [Navidrome](https://www.navidrome.org/) 0.64.2, [FFmpeg](https://ffmpeg.org/) 7.1.5 |
 | Storage | 32 GB microSD card; existing music directory |
 | Access | HTTP port 4533, [Tailscale](https://tailscale.com/kb/), [Subtracks](https://github.com/austinried/subtracks) on Android |
@@ -70,6 +71,7 @@ Follow these guides in order for a new deployment, or use the operational guide 
 | [Server operations](server/README.md) | Deploy and configure scripts, schedule checks, enable optional alerts, operate and troubleshoot the server |
 | [Optional metrics synchronization](server/metrics-sync.md) | Back up the CSV to a separate private repository and generate daily reports |
 | [Reliability analytics](tools/music-server-stats/README.md) | Export and analyze monitoring measurements, generate reports and understand the estimation methodology |
+| [Manual backup and restoration](server/backup-restore.md) | Preserve application data and configuration off-device and recover a deployment |
 
 On an already configured server, the usual controls in Termux are:
 
@@ -88,8 +90,9 @@ Startup, graceful shutdown, maintenance, scheduled recovery, cooldown, measureme
 - Android can defer scheduled checks or terminate background processes. A wake lock does not guarantee survival; the watchdog needs Termux and its scheduled job to run.
 - The nominal monitoring period is 15 minutes. HTTP observations provide an estimate of local service availability, not continuous uptime or successful playback.
 - External heartbeat reports can detect a loss of reporting, but cannot distinguish power loss, connectivity failure, job cancellation or other causes. They do not independently test Tailscale or audio playback.
-- Optional private metrics synchronization is offline-tested; Android and hosted workflow deployment must be verified separately.
-- Log rotation is configured and dry-run validated; controlled threshold-triggered rotation testing remains outstanding.
+- Manual and autonomously scheduled private metrics synchronization and the hosted reporting workflow have been verified on the reference deployment. The daily job is not guaranteed to run at a fixed time; reports describe a rolling 24-hour window, while the cumulative CSV preserves previously recorded observations.
+- Size-based log rotation, compression, retention and continued writes through an open file descriptor have been verified with isolated synthetic logs on the phone. This does not guarantee lossless rotation of active production logs.
+- The manual backup and restoration guide has been prepared and its archive and CSV recovery logic checked offline. An encrypted off-device backup and a complete restoration on Android have not yet been exercised.
 
 ## Security and private data
 
@@ -124,10 +127,11 @@ Beyond providing a functional personal music server, this project serves as a pr
 
 ## Maintenance priorities
 
-Remaining planned work is limited to operational safeguards:
+The project is intended for ongoing personal use rather than continuous feature expansion. Recommended maintenance consists of:
 
-- Document and validate backup and recovery of music, application data and local configuration.
-- Test log rotation under controlled conditions.
+- Keep a separate copy of the music library, and create an encrypted off-device backup after deployment and significant updates.
+- Check that monitoring and optional metrics synchronization remain operational after upgrades or configuration changes.
+- Inspect failures when they occur; revalidate affected operations rather than assuming previous tests cover every change.
 
 Additional telemetry, independent HTTPS, remote playback checks or further tools are optional and should be considered only when an operational need or a specific learning objective justifies them. Broad device support and production availability guarantees are outside this project's scope.
 
